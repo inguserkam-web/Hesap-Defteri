@@ -99,3 +99,11 @@ button.kucuk { padding: 5px 10px; font-size: 13px; text-transform: none; letter-
 @keyframes don { to { transform: rotate(360deg); } }
 .fis-satir { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--cizgi); }
 .fis-satir:last-child { border-bottom: 0; }
+.supheli { border-color: #e0a800 !important; background: #fff8e1 !important; box-shadow: 0 0 0 2px #ffe08a; }
+.supheli-not { color: #7a5a00; font-size: 13px; margin-top: 4px; }
+.fis-kalem { border: 1px solid var(--cizgi); border-radius: 12px; padding: 10px; margin-bottom: 8px; background: #fff; }
+.fis-kalem input, .fis-kalem select { padding: 8px 10px; }
+table.karsilastir { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.karsilastir th { text-align: left; color: var(--soluk); font-weight: 600; font-size: 13px; padding: 4px; }
+table.karsilastir td { padding: 6px 4px; border-top: 1px solid var(--cizgi); vertical-align: top; }
+table.karsilastir tr.farkli-satir td { background: #fff8e1; }

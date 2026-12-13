@@ -136,7 +136,7 @@ function cizGiris() {
     <main class="giris">
       <img src="icons/icon-192.png" alt="">
       <h1>Hesap Defteri</h1>
-      <p>Gelir, gider, hesaplar ve kartlar</p><p class="soluk" style="font-size:12px">Sürüm 6</p>
+      <p>Gelir, gider, hesaplar ve kartlar</p><p class="soluk" style="font-size:12px">Sürüm 7</p>
       <button id="giris">Google ile giriş yap</button>
     </main>`;
   document.getElementById("giris").onclick = girisYap;
@@ -286,7 +286,8 @@ async function fistenEkle() {
 Bilgileri çıkar ve SADECE şu biçimde JSON döndür:
 {"okunabildi": true|false, "tur": "gider"|"gelir", "tutar": sayı, "tarih": "YYYY-AA-GG" ya da null,
  "yer": "işyeri, kurum ya da gönderen/alıcı adı" ya da null, "aciklama": "en çok 6 kelimelik kısa açıklama",
- "kategori": "listeden birebir bir kategori adı" ya da null, "odeme": "nakit"|"banka"|"kredi"|null, "taksit": sayı, "not": "emin olmadığın noktalar, yoksa boş"}
+ "kategori": "listeden birebir bir kategori adı" ya da null, "odeme": "nakit"|"banka"|"kredi"|null, "taksit": sayı,
+ "okunamayanlar": ["tutar"|"tarih"|"yer"|"kategori"|"odeme" — belgede net okuyamadığın ya da tahmin ettiğin alanlar], "not": "emin olmadığın noktalar, yoksa boş"}
 Kurallar:
 - tutar: ödenen genel toplam (TOPLAM / GENEL TOPLAM / ÖDENECEK TUTAR / İŞLEM TUTARI), KDV dahil, Türk lirası. Türkçe yazımda 1.234,56 = 1234.56.
 - Hesaba gelen para (maaş, mesai, havale/EFT ile gelen, iade) "gelir"; fiş, fatura, ödeme, giden havale "gider".
@@ -312,10 +313,80 @@ Bugünün tarihi: ${bugun()}.`;
   const hesapId = (varsayilanHesap(odeme) || varsayilanHesap("banka") || varsayilanHesap("nakit") || aktifHesaplar()[0]).id;
   const aciklama = [v.yer, v.aciklama].filter(Boolean).filter((x, i, a) => i === 0 || !String(a[0]).includes(x)).join(" · ").slice(0, 80);
   const ayni = gecerli().some((i) => i.tur === tur && Math.abs(sayi(i.tutar) - tutar) < 0.01 && i.tarih === tarih);
+  // Okunamayan ya da tahmin edilen alanlar formda işaretlenir
+  const supheli = new Set((Array.isArray(v.okunamayanlar) ? v.okunamayanlar : []).map(String));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v.tarih || "")) supheli.add("tarih");
+  if (!kategori) supheli.add("kategori");
+  if (tur === "gider" && !["nakit", "banka", "kredi"].includes(v.odeme)) supheli.add("odeme");
+  if (!v.yer && !v.aciklama) supheli.add("yer");
   const bilgi = "📷 Belgeden okundu. Kaydetmeden önce tutarı, tarihi ve hesabı kontrol edin."
     + (v.not ? `<br><span class="soluk">${esc(v.not)}</span>` : "")
+    + (supheli.size ? "<br>Sarı çerçeveli alanlar okunamadı ya da tahmin edildi." : "")
     + (ayni ? "<br><b>Dikkat:</b> aynı gün aynı tutarda bir kayıt zaten var, iki kez girmeyin." : "");
-  islemPenceresi(null, { tur, tutar, tarih, kategori, aciklama, hesapId, taksit: Math.max(1, parseInt(v.taksit) || 1), bilgi });
+  const okunan = { tur, tutar, tarih, kategori, aciklama, hesapId, taksit: Math.max(1, parseInt(v.taksit) || 1), bilgi, supheli: [...supheli] };
+  const benzerler = benzerKayitlar(okunan, v.yer);
+  if (benzerler.length) return karsilastirPenceresi(okunan, benzerler);
+  islemPenceresi(null, okunan);
+}
+
+// Fişteki bilgiye benzeyen, önceden (elle ya da alışveriş listesinden) girilmiş kayıtları bulur.
+function benzerKayitlar(o, yer) {
+  const gunFarki = (a, b) => Math.abs((new Date(a + "T12:00:00") - new Date(b + "T12:00:00")) / 864e5);
+  const kelimeler = (t) => new Set(kucukHarf(t).split(" ").filter((w) => w.length >= 3));
+  const fisKelime = kelimeler([yer, o.aciklama].join(" "));
+  return gecerli().filter((i) => {
+    if (i.tur !== o.tur || !i.tarih || gunFarki(i.tarih, o.tarih) > 3) return false;
+    if (Math.abs(sayi(i.tutar) - o.tutar) < 0.01) return true;
+    const ortak = [...kelimeler(i.aciklama)].some((w) => fisKelime.has(w));
+    const yakinTutar = Math.abs(sayi(i.tutar) - o.tutar) <= Math.max(5, o.tutar * 0.25);
+    return (ortak && gunFarki(i.tarih, o.tarih) <= 3) || (o.kategori && i.kategori === o.kategori && yakinTutar && gunFarki(i.tarih, o.tarih) <= 1);
+  }).slice(0, 3);
+}
+const kucukHarf = (t) => String(t || "").toLocaleLowerCase("tr").replace(/[^a-z0-9çğıöşü]+/g, " ").trim();
+
+function karsilastirPenceresi(o, benzerler) {
+  const satir = (ad, eski, yeni) => {
+    const farkli = String(eski) !== String(yeni);
+    return `<tr class="${farkli ? "farkli-satir" : ""}"><td class="soluk">${ad}</td><td>${esc(eski || "—")}</td><td><b>${esc(yeni || "—")}</b></td></tr>`;
+  };
+  pencere(`
+    <h3>Benzer bir kayıt var</h3>
+    <div class="soluk">Bu belgeyi daha önce elle ya da alışveriş listesinden girmiş olabilirsiniz. Farklı olan satırlar sarı.</div>
+    ${benzerler.map((i, n) => {
+      const ayni = Math.abs(sayi(i.tutar) - o.tutar) < 0.01 && i.tarih === o.tarih;
+      return `
+      <div class="kart" style="margin-top:10px;border:1px solid var(--cizgi);box-shadow:none">
+        ${ayni ? `<div class="rozet" style="margin-bottom:6px">Aynı tutar ve tarih</div>` : ""}
+        <table class="karsilastir"><tr><th></th><th>Kayıttaki</th><th>Fişteki</th></tr>
+          ${satir("Tutar", para.format(sayi(i.tutar)), para.format(o.tutar))}
+          ${satir("Tarih", kisaTarih(i.tarih), kisaTarih(o.tarih))}
+          ${satir("Açıklama", i.aciklama || "", o.aciklama || "")}
+          ${satir("Kategori", i.kategori || "", o.kategori || "")}
+          ${satir("Hesap", hesapAdi(i.hesapId), hesapAdi(o.hesapId))}
+        </table>
+        <div class="dugmeler" style="margin-top:10px">
+          ${ayni ? `<button class="ikincil" data-tamam-ayni>Zaten kayıtlı, ekleme</button>` : ""}
+          <button data-guncelle="${n}">Bu kaydı fişe göre düzelt</button>
+        </div>
+      </div>`; }).join("")}
+    <div class="dugmeler">
+      <button class="ikincil" data-kapat>Vazgeç</button>
+      <button class="ikincil" id="yeni-kayit">Farklı işlem, yeni ekle</button>
+    </div>`,
+  (p, kapat) => {
+    p.querySelectorAll("[data-tamam-ayni]").forEach((b) => b.onclick = kapat);
+    p.querySelector("#yeni-kayit").onclick = () => { kapat(); islemPenceresi(null, o); };
+    p.querySelectorAll("[data-guncelle]").forEach((b) => b.onclick = () => {
+      const i = benzerler[+b.dataset.guncelle];
+      kapat();
+      // Kayıt düzenleme formu fişteki değerlerle açılır; eski değerler bilgi kutusunda görünür
+      const degisen = { tutar: o.tutar, tarih: o.tarih };
+      if (o.kategori) degisen.kategori = o.kategori;
+      if (!i.aciklama && o.aciklama) degisen.aciklama = o.aciklama;
+      const eski = `Önceki kayıt: ${para.format(sayi(i.tutar))} · ${kisaTarih(i.tarih)}${i.kategori ? " · " + esc(i.kategori) : ""}. Fişe göre güncellendi; kontrol edip kaydedin.`;
+      islemPenceresi(i, { guncelle: degisen, bilgi: "📷 " + eski, supheli: o.supheli.filter((k) => k in degisen) });
+    });
+  });
 }
 
 // ---------- Satır görünümleri ----------
@@ -571,6 +642,7 @@ function islemPenceresi(i, on = {}) {
   if (!aktifHesaplar().length) { alert("Önce Hesaplar sekmesinden bir hesap ekleyin."); sekme = "hesaplar"; acikHesapId = null; ciz(); return; }
   const yeni = !i;
   const otomatik = i?.kaynak === "alisveris";
+  if (i && on.guncelle) i = { ...i, ...on.guncelle };
   const varsayilanKaynak = (varsayilanHesap("banka") || varsayilanHesap("nakit") || aktifHesaplar()[0]).id;
   i = i || { tur: "gider", tutar: "", hesapId: varsayilanKaynak, hedefHesapId: "", kategori: "", aciklama: "", tarih: bugun(), taksit: 1, ...on };
   let tur = i.tur;
@@ -619,7 +691,18 @@ function islemPenceresi(i, on = {}) {
     });
     $("#hesap").onchange = guncelle; $("#taksit").onchange = guncelle; $("#tutar").oninput = guncelle;
     guncelle();
-    if (yeni) setTimeout(() => $("#tutar").focus(), 60);
+    // Fişten okunamayan alanları işaretle
+    const alanlar = { tutar: "#tutar", tarih: "#tarih", kategori: "#kategori", odeme: "#hesap", yer: "#aciklama" };
+    const notlar = { tutar: "Tutar net okunamadı, kontrol edin", tarih: "Tarih net okunamadı, kontrol edin", kategori: "Kategori belirlenemedi, seçin",
+      odeme: "Ödeme şekli okunamadı, hesabı kontrol edin", yer: "Yer/açıklama okunamadı" };
+    for (const k of on.supheli || []) {
+      const el = $(alanlar[k]); if (!el) continue;
+      el.classList.add("supheli");
+      const n = document.createElement("div"); n.className = "supheli-not"; n.textContent = "⚠ " + notlar[k];
+      el.insertAdjacentElement("afterend", n);
+      el.addEventListener("change", () => { el.classList.remove("supheli"); n.remove(); }, { once: true });
+    }
+    if (yeni && !(on.supheli || []).length) setTimeout(() => $("#tutar").focus(), 60);
     $("#tamam").onclick = () => {
       const tutar = sayi($("#tutar").value);
       if (!(tutar > 0)) { $("#tutar").focus(); return; }
