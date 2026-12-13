@@ -95,3 +95,7 @@ button.kucuk { padding: 5px 10px; font-size: 13px; text-transform: none; letter-
 .cubuk > div { height: 100%; background: var(--ana); border-radius: 99px; }
 .hizli { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
 .hizli button { padding: 10px 4px; font-size: 14px; }
+.donen { width: 36px; height: 36px; margin: 6px auto 0; border-radius: 50%; border: 4px solid var(--cizgi); border-top-color: var(--ana); animation: don 0.9s linear infinite; }
+@keyframes don { to { transform: rotate(360deg); } }
+.fis-satir { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--cizgi); }
+.fis-satir:last-child { border-bottom: 0; }

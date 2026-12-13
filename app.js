@@ -1,13 +1,14 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
 import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
   onAuthStateChanged, signOut
-} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+} from "https://www.gstatic.com/firebasejs/12.12.0/firebase-auth.js";
 import {
   initializeFirestore, persistentLocalCache, collection, doc, setDoc, updateDoc,
   deleteDoc, onSnapshot, query, where, serverTimestamp
-} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+} from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
+import { belgeOku, dosyaSec, bekletici } from "./fis.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -135,7 +136,7 @@ function cizGiris() {
     <main class="giris">
       <img src="icons/icon-192.png" alt="">
       <h1>Hesap Defteri</h1>
-      <p>Gelir, gider, hesaplar ve kartlar</p><p class="soluk" style="font-size:12px">Sürüm 5</p>
+      <p>Gelir, gider, hesaplar ve kartlar</p><p class="soluk" style="font-size:12px">Sürüm 6</p>
       <button id="giris">Google ile giriş yap</button>
     </main>`;
   document.getElementById("giris").onclick = girisYap;
@@ -249,6 +250,7 @@ function baglaGenel() {
   on("kapat-kat", () => { sekme = "ozet"; ciz(); });
   on("yeni", () => sekme === "hesaplar" ? hesapPenceresi(null) : sekme === "kategoriler" ? kategoriPenceresi(null) : islemPenceresi(null));
   on("hesaba-git", () => { sekme = "hesaplar"; ciz(); hesapPenceresi(null); });
+  on("fis-oku", fistenEkle);
   on("onceki-ay", () => { raporAyi = ayKaydir(raporAyi, -1); ciz(); });
   on("sonraki-ay", () => { raporAyi = ayKaydir(raporAyi, 1); ciz(); });
   kok.querySelectorAll("[data-s]").forEach((b) => b.onclick = () => { sekme = b.dataset.s; ciz(); window.scrollTo(0, 0); });
@@ -270,6 +272,50 @@ function hizliIslem(tur) {
     return kartOdePenceresi(kart);
   }
   islemPenceresi(null, { tur });
+}
+
+// ---------- Fiş / dekont okuma ----------
+async function fistenEkle() {
+  if (!aktifHesaplar().length) { alert("Önce Hesaplar sekmesinden bir hesap ekleyin."); return; }
+  const dosya = await dosyaSec();
+  if (!dosya) return;
+  const bitti = bekletici("Belge okunuyor…<br><span class='soluk'>Birkaç saniye sürebilir</span>");
+  const gider = katListesi("gider").map((k) => `${k.grup} > ${k.ad}`).join("; ");
+  const gelir = katListesi("gelir").map((k) => k.ad).join("; ");
+  const talimat = `Bu belge Türkiye'den bir fiş, fatura, e-arşiv fatura, banka dekontu ya da ödeme makbuzudur.
+Bilgileri çıkar ve SADECE şu biçimde JSON döndür:
+{"okunabildi": true|false, "tur": "gider"|"gelir", "tutar": sayı, "tarih": "YYYY-AA-GG" ya da null,
+ "yer": "işyeri, kurum ya da gönderen/alıcı adı" ya da null, "aciklama": "en çok 6 kelimelik kısa açıklama",
+ "kategori": "listeden birebir bir kategori adı" ya da null, "odeme": "nakit"|"banka"|"kredi"|null, "taksit": sayı, "not": "emin olmadığın noktalar, yoksa boş"}
+Kurallar:
+- tutar: ödenen genel toplam (TOPLAM / GENEL TOPLAM / ÖDENECEK TUTAR / İŞLEM TUTARI), KDV dahil, Türk lirası. Türkçe yazımda 1.234,56 = 1234.56.
+- Hesaba gelen para (maaş, mesai, havale/EFT ile gelen, iade) "gelir"; fiş, fatura, ödeme, giden havale "gider".
+- odeme: "KREDİ KARTI" ya da kart slipi → "kredi"; "BANKA KARTI", "DEBİT", banka dekontu, havale/EFT → "banka"; "NAKİT" → "nakit"; belli değilse null.
+- taksit: taksit sayısı yazıyorsa o sayı, yoksa 1.
+- aciklama: ör. "Elektrik faturası Kasım", "Eczane", "Maaş Aralık".
+- kategori yalnızca şu adlardan biri olabilir. Gider: ${gider}. Gelir: ${gelir}.
+- Belge okunamıyorsa okunabildi false yap.
+Bugünün tarihi: ${bugun()}.`;
+  let v;
+  try { v = await belgeOku(app, dosya, talimat); }
+  catch (e) { bitti(); alert(e.message); return; }
+  bitti();
+  if (!v || v.okunabildi === false || !(sayi(v.tutar) > 0)) {
+    alert("Belgeden tutar okunamadı. Daha net bir fotoğraf çekip tekrar deneyin ya da elle girin.");
+    return;
+  }
+  const tur = v.tur === "gelir" ? "gelir" : "gider";
+  const tutar = yuvarla(Math.abs(sayi(v.tutar)));
+  const tarih = /^\d{4}-\d{2}-\d{2}$/.test(v.tarih || "") ? v.tarih : bugun();
+  const kategori = katListesi(tur).find((k) => k.ad === v.kategori)?.ad || "";
+  const odeme = tur === "gelir" ? "banka" : (["nakit", "banka", "kredi"].includes(v.odeme) ? v.odeme : "banka");
+  const hesapId = (varsayilanHesap(odeme) || varsayilanHesap("banka") || varsayilanHesap("nakit") || aktifHesaplar()[0]).id;
+  const aciklama = [v.yer, v.aciklama].filter(Boolean).filter((x, i, a) => i === 0 || !String(a[0]).includes(x)).join(" · ").slice(0, 80);
+  const ayni = gecerli().some((i) => i.tur === tur && Math.abs(sayi(i.tutar) - tutar) < 0.01 && i.tarih === tarih);
+  const bilgi = "📷 Belgeden okundu. Kaydetmeden önce tutarı, tarihi ve hesabı kontrol edin."
+    + (v.not ? `<br><span class="soluk">${esc(v.not)}</span>` : "")
+    + (ayni ? "<br><b>Dikkat:</b> aynı gün aynı tutarda bir kayıt zaten var, iki kez girmeyin." : "");
+  islemPenceresi(null, { tur, tutar, tarih, kategori, aciklama, hesapId, taksit: Math.max(1, parseInt(v.taksit) || 1), bilgi });
 }
 
 // ---------- Satır görünümleri ----------
@@ -343,6 +389,7 @@ function ozet() {
       <button data-hizli="transfer" class="ikincil">⇄ Transfer</button>
       <button data-hizli="kart" class="ikincil">Kart öde</button>
     </div>
+    <button class="ikincil tam" id="fis-oku" style="margin-bottom:12px">📷 Fiş / dekont / fatura oku</button>
     ${bekleyen.length ? `<div class="uyari">${bekleyen.length} alışveriş düşülemedi. ${esc(eksikTurler.join(", "))} türünde bir hesap ekleyin, otomatik düşülecek.</div>` : ""}
     <div class="kart">
       <div class="satir">
@@ -529,6 +576,7 @@ function islemPenceresi(i, on = {}) {
   let tur = i.tur;
   pencere(`
     <h3>${yeni ? "Yeni işlem" : "İşlemi düzenle"}</h3>
+    ${on.bilgi ? `<div class="uyari">${on.bilgi}</div>` : ""}
     ${otomatik ? `<div class="uyari">Bu gider alışveriş listesinden otomatik geldi. Tutarı, hesabı ve kategoriyi değiştirebilirsiniz.</div>` : ""}
     ${otomatik ? "" : `<div class="secenekler">
       <button data-t="gider" class="${tur === "gider" ? "secili" : ""}">Gider</button>
