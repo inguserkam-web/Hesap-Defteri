@@ -1,14 +1,25 @@
 // Fiş, dekont ve fatura okuma: fotoğraf ya da PDF'i Gemini'ye (Firebase AI Logic) gönderir, JSON yanıtı döndürür.
 // Yapay zekâ modülü yalnızca fiş okunurken yüklenir; bir sorun olsa da uygulamanın geri kalanı etkilenmez.
+import { APPCHECK_ANAHTARI } from "./firebase-config.js";
 const SDK = "https://www.gstatic.com/firebasejs/12.12.0/";
 // Sırayla denenir: biri kullanılamıyorsa bir sonrakine geçilir.
 const MODELLER = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"];
 
 let aiModulu = null;
+let appCheckHazir = false;
+// App Check: isteklerin gerçekten bu uygulamadan geldiğini reCAPTCHA ile doğrular (AI Logic için zorunlu).
+async function appCheckBaslat(app) {
+  if (appCheckHazir) return;
+  if (!APPCHECK_ANAHTARI) throw new Error("APPCHECK_YOK");
+  const ac = await import(SDK + "firebase-app-check.js");
+  ac.initializeAppCheck(app, { provider: new ac.ReCaptchaEnterpriseProvider(APPCHECK_ANAHTARI), isTokenAutoRefreshEnabled: true });
+  appCheckHazir = true;
+}
 async function yapayZeka(app) {
   if (!aiModulu) {
+    await appCheckBaslat(app);
     const m = await import(SDK + "firebase-ai.js");
-    aiModulu = { m, ai: m.getAI(app, { backend: new m.GoogleAIBackend() }) };
+    aiModulu = { m, ai: m.getAI(app, { backend: new m.GoogleAIBackend(), useLimitedUseAppCheckTokens: true }) };
   }
   return aiModulu;
 }
@@ -59,7 +70,8 @@ function jsonCikar(metin) {
 
 function anlasilirHata(e) {
   const m = String(e?.message || e);
-  if (/app.?check/i.test(m)) return "Fiş okuma güvenlik ayarı (App Check) yüzünden reddedildi. Firebase'de AI Logic için App Check zorunluluğunu kaldırın.";
+  if (/replay|limited.?use/i.test(m)) return "Güvenlik ayarı (tekrar oynatma koruması) isteği reddetti. Firebase App Check'te AI Logic için replay protection'ı kapatın.";
+  if (/app.?check|recaptcha/i.test(m)) return "Güvenlik doğrulaması (App Check / reCAPTCHA) başarısız oldu. Anahtarın Firebase'e kaydedildiğinden emin olun; birkaç dakika sonra tekrar deneyin.";
   if (/not been used|disabled|API_NOT_ENABLED|api-not-enabled|PERMISSION_DENIED|403/i.test(m)) return "Fiş okuma henüz açılmamış. Firebase'de AI Logic bölümünü etkinleştirin.";
   if (/quota|429|RESOURCE_EXHAUSTED/i.test(m)) return "Ücretsiz kullanım sınırı doldu. Biraz sonra tekrar deneyin.";
   if (/network|fetch|Failed to fetch|offline/i.test(m)) return "İnternet bağlantısı yok gibi görünüyor. Bağlantı gelince tekrar deneyin.";
@@ -71,7 +83,11 @@ export async function belgeOku(app, dosya, talimat) {
   let parca;
   try { parca = await dosyaHazirla(dosya); } catch (e) { throw new Error(e.message); }
   let ai;
-  try { ai = await yapayZeka(app); } catch (e) { throw new Error("Fiş okuma modülü yüklenemedi. İnternet bağlantınızı kontrol edin."); }
+  try { ai = await yapayZeka(app); }
+  catch (e) {
+    if (e.message === "APPCHECK_YOK") throw new Error("Fiş okuma için güvenlik anahtarı (reCAPTCHA) henüz eklenmedi.");
+    throw new Error("Fiş okuma modülü yüklenemedi. İnternet bağlantınızı kontrol edin.");
+  }
   let sonHata = null;
   for (const model of MODELLER) {
     try {
